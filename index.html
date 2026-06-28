@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+<title>Scene Attendance — Drill Deck</title>
+
+<!-- ============================================================
+     SCENE ATTENDANCE — DRILL DECK
+     Zero-dependency, single-file HTML presentation.
+     One move per screen. Built to be drilled cold and to keep
+     you calm. Controls: → / Space next · ← prev · H self-test
+     (hide & recall) · B breathe (panic button) · 0–7 jump to a
+     step · Home/End first/last.
+     Theme tokens live in :root — change --amber to recolour.
+     ============================================================ -->
+
+<meta name="description" content="Scene attendance run sheet — one move at a time. A calm, installable drill deck for WA Police detective trainees." />
+<meta name="color-scheme" content="dark" />
+<meta name="theme-color" content="#090d13" />
+
+<!-- Install / Add to Home Screen (full-screen web app) -->
+<link rel="manifest" href="manifest.webmanifest" />
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+<link rel="apple-touch-icon" href="assets/icon-180.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="Scene Attendance" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+
+<!-- Open Graph -->
+<meta property="og:type" content="website" />
+<meta property="og:title" content="Scene Attendance — Drill Deck" />
+<meta property="og:description" content="The run sheet, one move at a time. Drill it cold, stay calm." />
+
+<!-- Self-hosted fonts: works fully offline, no external dependency -->
+<link rel="stylesheet" href="assets/fonts.css" />
+
+<style>
+/* ---------- DESIGN TOKENS ---------- */
+:root{
+  --bg0:#090d13;            /* near-black navy, the night shift */
+  --bg1:#0f151f;
+  --bg2:#141c28;
+  --ink:#eef3f8;            /* near white */
+  --muted:#8fa0b3;          /* slate */
+  --faint:#5f6e80;
+  --line:rgba(255,255,255,.09);
+  --line-strong:rgba(255,255,255,.16);
+
+  --amber:#f0b53d;          /* evidence / crime-scene-tape accent */
+  --amber-ink:#ffd987;
+  --amber-soft:rgba(240,181,61,.12);
+  --amber-line:rgba(240,181,61,.42);
+
+  --red:#ff7a6b;            /* RESERVED: the two unbreakable laws */
+  --red-soft:rgba(255,122,107,.12);
+  --red-line:rgba(255,122,107,.40);
+
+  --green:#74d39a;          /* confirm, used sparingly */
+
+  --maxw:min(1120px, 92vw);
+  --pad: clamp(20px, 4.4vw, 64px);
+  --radius:16px;
+  --ease:cubic-bezier(.22,.61,.36,1);
+}
+
+*{box-sizing:border-box; margin:0; padding:0;}
+html,body{height:100%;}
+body{
+  background:
+    radial-gradient(120% 90% at 50% -10%, #16202e 0%, var(--bg1) 42%, var(--bg0) 100%);
+  color:var(--ink);
+  font-family:"IBM Plex Sans", system-ui, sans-serif;
+  -webkit-font-smoothing:antialiased;
+  overflow:hidden;               /* hard viewport lock */
+  letter-spacing:.005em;
+  /* app-like touch behaviour on iPhone / iPad */
+  overscroll-behavior:none;
+  touch-action:manipulation;            /* no double-tap zoom delay */
+  -webkit-tap-highlight-color:transparent;
+  -webkit-user-select:none; user-select:none;
+  -webkit-touch-callout:none;
+}
+
+/* subtle forensic grid texture over everything */
+body::before{
+  content:""; position:fixed; inset:0; z-index:0; pointer-events:none;
+  background-image:
+    linear-gradient(var(--line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 64px 64px, 64px 64px;
+  opacity:.35;
+  mask-image: radial-gradient(120% 100% at 50% 30%, #000 30%, transparent 78%);
+}
+/* warm vignette so the amber feels lit, not flat */
+body::after{
+  content:""; position:fixed; inset:0; z-index:0; pointer-events:none;
+  background: radial-gradient(80% 60% at 50% 120%, rgba(240,181,61,.07), transparent 70%);
+}
+
+/* ---------- SLIDE STAGE ---------- */
+.deck{position:fixed; inset:0; z-index:1;}
+.slide{
+  position:absolute; inset:0;
+  height:100vh; height:100dvh; width:100%;
+  overflow:hidden;
+  display:flex; flex-direction:column; justify-content:center;
+  padding:
+    calc(clamp(56px,8.5vh,90px) + env(safe-area-inset-top))
+    max(var(--pad), env(safe-area-inset-right))
+    calc(clamp(76px,10vh,104px) + env(safe-area-inset-bottom))
+    max(var(--pad), env(safe-area-inset-left));
+  opacity:0; visibility:hidden;
+  transform:translateY(14px) scale(.992);
+  transition:opacity .5s var(--ease), transform .5s var(--ease), visibility .5s;
+}
+.slide.active{opacity:1; visibility:visible; transform:none;}
+.inner{width:var(--maxw); margin:0 auto; position:relative;}
+
+/* giant ghost step index watermark */
+.ghost{
+  position:absolute; top:50%; right:-.05em; transform:translateY(-54%);
+  font-family:"IBM Plex Mono",monospace; font-weight:600;
+  font-size:clamp(150px, 34vh, 360px); line-height:.8;
+  color:transparent; -webkit-text-stroke:1.4px rgba(240,181,61,.16);
+  pointer-events:none; user-select:none; z-index:-1; letter-spacing:-.02em;
+}
+
+/* ---------- TYPE ---------- */
+.kicker{
+  font-family:"IBM Plex Mono",monospace; font-weight:500;
+  font-size:clamp(11px,1.35vw,14px); letter-spacing:.32em; text-transform:uppercase;
+  color:var(--amber); margin-bottom:clamp(12px,2.4vh,22px); display:flex; gap:.8em; align-items:center;
+}
+.kicker .dot{width:7px;height:7px;border-radius:50%;background:var(--amber);box-shadow:0 0 14px var(--amber);}
+h1.title{
+  font-family:"Space Grotesk",sans-serif; font-weight:700;
+  font-size:clamp(34px,6.6vw,76px); line-height:1.0; letter-spacing:-.02em;
+}
+h2.step-title{
+  font-family:"Space Grotesk",sans-serif; font-weight:700;
+  font-size:clamp(30px,5.4vw,62px); line-height:1.02; letter-spacing:-.02em;
+}
+.step-title .sub{color:var(--muted); font-weight:500;}
+.anchor{
+  margin-top:clamp(10px,2vh,18px);
+  font-family:"Space Grotesk",sans-serif; font-weight:500;
+  font-size:clamp(15px,2.3vw,23px); color:var(--amber-ink); letter-spacing:.005em;
+}
+.lead{
+  font-size:clamp(15px,2.2vw,21px); color:var(--muted); line-height:1.5;
+  max-width:36ch; margin-top:clamp(12px,2vh,18px);
+}
+
+/* ---------- MOVE LIST (the steps) ---------- */
+.moves{list-style:none; margin-top:clamp(18px,3.2vh,34px); display:flex; flex-direction:column; gap:clamp(10px,1.7vh,16px);}
+.move{
+  display:flex; gap:clamp(12px,1.6vw,18px); align-items:flex-start;
+  font-size:clamp(15px,2.15vw,22px); line-height:1.34; color:var(--ink);
+  padding-left:2px;
+}
+.move .mk{
+  flex:0 0 auto; margin-top:.34em; width:clamp(9px,1.1vw,12px); height:clamp(9px,1.1vw,12px);
+  border-radius:3px; background:var(--amber); transform:rotate(45deg);
+  box-shadow:0 0 0 4px var(--amber-soft);
+}
+.move .mtext{flex:1;}
+.move .mtext b{font-weight:600; color:#fff;}
+.move small{display:block; color:var(--muted); font-size:.78em; margin-top:.28em; line-height:1.4;}
+
+/* power chips — section numbers, treated like exhibit codes */
+.chip{
+  display:inline-block; font-family:"IBM Plex Mono",monospace; font-weight:500;
+  font-size:.74em; line-height:1; padding:.34em .5em; margin:0 .12em;
+  color:var(--amber-ink); background:var(--amber-soft);
+  border:1px solid var(--amber-line); border-radius:7px; white-space:nowrap;
+  transform:translateY(-.05em);
+}
+.chip.law{color:#ffd2c9; background:var(--red-soft); border-color:var(--red-line);}
+
+/* ---------- REVEAL ANIMATION (per active slide) ---------- */
+.reveal{opacity:0; transform:translateY(16px); transition:opacity .55s var(--ease), transform .55s var(--ease);}
+.slide.active .reveal{opacity:1; transform:none;}
+.slide.active .reveal:nth-child(1){transition-delay:.06s}
+.slide.active .reveal:nth-child(2){transition-delay:.13s}
+.slide.active .reveal:nth-child(3){transition-delay:.20s}
+.slide.active .reveal:nth-child(4){transition-delay:.27s}
+.slide.active .reveal:nth-child(5){transition-delay:.34s}
+.slide.active .reveal:nth-child(6){transition-delay:.41s}
+.slide.active .reveal:nth-child(7){transition-delay:.48s}
+.moves .move{opacity:0; transform:translateY(12px); transition:opacity .5s var(--ease), transform .5s var(--ease);}
+.slide.active .moves .move{opacity:1; transform:none;}
+.slide.active .moves .move:nth-child(1){transition-delay:.18s}
+.slide.active .moves .move:nth-child(2){transition-delay:.28s}
+.slide.active .moves .move:nth-child(3){transition-delay:.38s}
+.slide.active .moves .move:nth-child(4){transition-delay:.48s}
+.slide.active .moves .move:nth-child(5){transition-delay:.58s}
+.slide.active .moves .move:nth-child(6){transition-delay:.68s}
+
+/* ---------- LAW CARDS ---------- */
+.laws{display:flex; flex-direction:column; gap:clamp(14px,2.4vh,22px); margin-top:clamp(20px,3.4vh,34px);}
+.lawcard{
+  border:1px solid var(--red-line); background:linear-gradient(180deg,var(--red-soft),transparent);
+  border-radius:var(--radius); padding:clamp(16px,2.6vw,26px) clamp(18px,2.8vw,30px);
+  display:flex; gap:clamp(14px,2vw,22px); align-items:center;
+}
+.lawcard .n{font-family:"IBM Plex Mono",monospace; font-weight:600; color:var(--red);
+  font-size:clamp(26px,4.4vw,46px); line-height:1; flex:0 0 auto;}
+.lawcard p{font-family:"Space Grotesk",sans-serif; font-weight:600; line-height:1.18;
+  font-size:clamp(17px,2.7vw,30px);}
+.lawcard p b{color:#fff;}
+
+/* ---------- SPINE FLOW (mental model slide) ---------- */
+.spine{display:flex; flex-wrap:wrap; gap:clamp(7px,1vw,11px); margin-top:clamp(20px,3.4vh,32px); align-items:center;}
+.spine .node{
+  font-family:"Space Grotesk",sans-serif; font-weight:600; font-size:clamp(13px,1.9vw,20px);
+  padding:.5em .82em; border-radius:9px; background:var(--bg2); border:1px solid var(--line-strong);
+}
+.spine .node.hot{color:#0c0f15; background:var(--amber); border-color:var(--amber);}
+.spine .arr{color:var(--amber); font-size:clamp(13px,1.9vw,20px);}
+
+/* ADVOKATE strip */
+.advokate{display:grid; grid-template-columns:repeat(4,1fr); gap:clamp(8px,1.2vw,12px); margin-top:clamp(14px,2.4vh,20px);}
+.advokate .c{background:var(--bg2); border:1px solid var(--line); border-radius:10px; padding:clamp(8px,1.4vw,12px);}
+.advokate .c .l{font-family:"IBM Plex Mono",monospace; color:var(--amber); font-weight:600; font-size:clamp(15px,2.4vw,22px);}
+.advokate .c .w{color:var(--muted); font-size:clamp(11px,1.5vw,14px); margin-top:.15em; line-height:1.2;}
+
+/* ---------- FIXED CHROME: spine rail (top) ---------- */
+.rail{
+  position:fixed; top:0; left:0; right:0; z-index:6;
+  display:flex; align-items:center; gap:clamp(8px,1.4vw,16px);
+  padding-top: calc(clamp(11px,1.9vh,17px) + env(safe-area-inset-top));
+  padding-bottom: clamp(11px,1.9vh,17px);
+  padding-left: max(var(--pad), env(safe-area-inset-left));
+  padding-right: max(var(--pad), env(safe-area-inset-right));
+  pointer-events:none;
+  background:linear-gradient(180deg, rgba(9,13,19,.82), transparent);
+}
+.wordmark{font-family:"Space Grotesk",sans-serif; font-weight:700; font-size:clamp(12px,1.5vw,15px);
+  letter-spacing:.02em; color:var(--ink); white-space:nowrap;}
+.wordmark span{color:var(--amber);}
+.railsteps{display:flex; gap:clamp(5px,.8vw,9px); margin-left:auto; align-items:center;}
+.railsteps .s{
+  font-family:"IBM Plex Mono",monospace; font-size:clamp(10px,1.25vw,13px); font-weight:500;
+  color:var(--faint); width:clamp(20px,2.6vw,28px); height:clamp(20px,2.6vw,28px);
+  display:flex; align-items:center; justify-content:center; border-radius:7px;
+  border:1px solid var(--line); transition:all .35s var(--ease);
+}
+.railsteps .s.done{color:var(--muted); border-color:var(--line-strong);}
+.railsteps .s.cur{color:#0c0f15; background:var(--amber); border-color:var(--amber); box-shadow:0 0 18px rgba(240,181,61,.4);}
+
+/* ---------- FIXED CHROME: bottom bar ---------- */
+.btmbar{
+  position:fixed; bottom:0; left:0; right:0; z-index:6;
+  display:flex; align-items:center; gap:clamp(10px,1.6vw,18px);
+  padding-top: clamp(8px,1.5vh,14px);
+  padding-bottom: calc(clamp(8px,1.5vh,14px) + env(safe-area-inset-bottom));
+  padding-left: max(var(--pad), env(safe-area-inset-left));
+  padding-right: max(var(--pad), env(safe-area-inset-right));
+  font-family:"IBM Plex Mono",monospace; font-size:clamp(10px,1.3vw,13px);
+  color:var(--faint);
+  background:linear-gradient(0deg, rgba(9,13,19,.86), transparent);
+}
+
+/* ---------- ON-SCREEN TOUCH CONTROLS (iPhone / iPad) ---------- */
+.touchnav{display:none; align-items:center; gap:clamp(10px,3vw,16px);}
+.touchnav button{
+  -webkit-appearance:none; appearance:none; cursor:pointer;
+  display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px;
+  min-width:54px; min-height:48px; padding:6px 10px;
+  border:1px solid var(--amber-line); border-radius:14px;
+  background:rgba(20,28,40,.74); backdrop-filter:blur(6px);
+  color:var(--amber-ink); font-family:"IBM Plex Sans",sans-serif;
+  transition:transform .12s var(--ease), background .2s;
+}
+.touchnav button .g{font-size:20px; line-height:1; font-family:"Space Grotesk",sans-serif;}
+.touchnav button .l{font-size:9px; letter-spacing:.04em; text-transform:uppercase; color:var(--muted);}
+.touchnav button.primary{background:var(--amber); border-color:var(--amber); color:#0c0f15;}
+.touchnav button.primary .l{color:rgba(12,15,21,.7);}
+.touchnav button.on{background:var(--amber-soft); border-color:var(--amber);}
+.touchnav button:active{transform:scale(.93);}
+.btmbar .keys{display:flex; gap:clamp(8px,1.4vw,16px); flex-wrap:wrap;}
+.btmbar .keys b{color:var(--muted); font-weight:500;}
+.btmbar .keys kbd{
+  font-family:"IBM Plex Mono",monospace; color:var(--amber-ink); background:var(--amber-soft);
+  border:1px solid var(--amber-line); border-radius:5px; padding:.12em .42em; font-size:.92em;
+}
+.counter{margin-left:auto; color:var(--muted); white-space:nowrap;}
+.counter b{color:var(--amber); font-weight:600;}
+
+/* progress hairline */
+.progress{position:fixed; left:0; bottom:0; height:2px; background:var(--amber); z-index:7;
+  width:0; transition:width .5s var(--ease); box-shadow:0 0 12px var(--amber);}
+
+/* drill (hide & recall) mode */
+.drillpill{
+  position:fixed; z-index:6; left:50%; transform:translateX(-50%);
+  bottom:calc(clamp(78px,13vh,104px) + env(safe-area-inset-bottom));
+  display:none; align-items:center; gap:.6em; max-width:90vw; text-align:center;
+  font-family:"IBM Plex Mono",monospace; font-size:clamp(11px,1.4vw,14px); color:var(--amber-ink);
+  background:rgba(20,28,40,.86); border:1px solid var(--amber-line); border-radius:999px;
+  padding:.5em 1em; backdrop-filter:blur(6px);
+}
+body.drill .drillpill{display:flex;}
+body.drill .slide.active .moves .move .mtext,
+body.drill .slide.active .advokate,
+body.drill .slide.active .laws,
+body.drill .slide.active .spine{
+  filter:blur(8px); opacity:.4; transition:filter .25s, opacity .25s; cursor:pointer;
+}
+body.drill .slide.active.revealed .moves .move .mtext,
+body.drill .slide.active.revealed .advokate,
+body.drill .slide.active.revealed .laws,
+body.drill .slide.active.revealed .spine{filter:none; opacity:1;}
+
+/* ---------- BREATHE OVERLAY (panic button: press B) ---------- */
+.breathe{
+  position:fixed; inset:0; z-index:20; display:none;
+  flex-direction:column; align-items:center; justify-content:center; gap:clamp(22px,4vh,40px);
+  background:radial-gradient(80% 80% at 50% 50%, rgba(12,17,24,.92), rgba(9,13,19,.985));
+  backdrop-filter:blur(10px); text-align:center; padding:var(--pad);
+}
+.breathe.open{display:flex;}
+.breath-ring{
+  width:clamp(150px,32vh,260px); height:clamp(150px,32vh,260px); border-radius:50%;
+  border:2px solid var(--amber-line);
+  background:radial-gradient(circle at 50% 50%, rgba(240,181,61,.20), rgba(240,181,61,.02) 70%);
+  display:flex; align-items:center; justify-content:center;
+  box-shadow:0 0 70px rgba(240,181,61,.18);
+}
+.breath-cue{font-family:"Space Grotesk",sans-serif; font-weight:600; color:var(--amber-ink);
+  font-size:clamp(18px,3vw,30px); letter-spacing:.04em;}
+.breath-sub{color:var(--muted); font-size:clamp(14px,2vw,19px); max-width:30ch; line-height:1.5;}
+.breath-hint{font-family:"IBM Plex Mono",monospace; color:var(--faint); font-size:clamp(11px,1.4vw,13px);}
+@keyframes breathe-scale{
+  0%,100%{transform:scale(.78);}        /* exhaled */
+  43%{transform:scale(1.18);}           /* inhaled (≈4s in) */
+  57%{transform:scale(1.18);}           /* hold */
+}
+.breathe.open .breath-ring{animation:breathe-scale 11s var(--ease) infinite;}
+
+/* cover-slide mini pacer */
+.coverpacer{
+  width:clamp(74px,12vh,108px); height:clamp(74px,12vh,108px); border-radius:50%;
+  border:1.5px solid var(--amber-line); margin-top:clamp(18px,3vh,30px);
+  background:radial-gradient(circle,rgba(240,181,61,.16),transparent 70%);
+}
+.coverpacer{animation:breathe-scale 11s var(--ease) infinite;}
+
+/* ---------- SHOW TOUCH CONTROLS ON PHONES / TABLETS ---------- */
+@media (pointer:coarse), (max-width:860px){
+  .btmbar .keys{display:none;}
+  .touchnav{display:flex; margin:0 auto;}
+  .counter{position:absolute; right:max(var(--pad), env(safe-area-inset-right));
+           bottom:calc(9px + env(safe-area-inset-bottom));}
+}
+/* very narrow phones: drop the numeric counter (rail + progress bar still show position) */
+@media (max-width:480px){
+  .counter{display:none;}
+}
+
+/* ---------- REDUCED MOTION ---------- */
+@media (prefers-reduced-motion: reduce){
+  .slide,.reveal,.moves .move{transition:opacity .2s ease !important; transform:none !important;}
+  .breathe.open .breath-ring,.coverpacer{animation:none !important;}
+}
+
+/* ---------- SHORT / LANDSCAPE PHONE SAFETY ---------- */
+@media (max-height:430px){
+  .ghost{display:none;}
+  /* shrink the chrome so the safe band grows */
+  .rail{padding:6px var(--pad);}
+  .btmbar{padding:6px var(--pad);}
+  .railsteps .s{width:18px;height:18px;font-size:10px;}
+  .slide{padding-top:34px; padding-bottom:34px;}
+  /* tighten type + rhythm */
+  h1.title{font-size:clamp(24px,6.4vw,38px);}
+  h2.step-title{font-size:clamp(20px,4.8vw,32px);}
+  .kicker{margin-bottom:6px;}
+  .lead{margin-top:6px;line-height:1.35;}
+  .anchor{margin-top:8px;font-size:clamp(13px,2vw,18px);}
+  .moves{gap:6px;margin-top:10px;} .move{font-size:clamp(13px,3.4vw,17px);}
+  .move small{margin-top:.12em;}
+  /* compact components */
+  .coverpacer{width:52px;height:52px;margin-top:10px;}
+  .laws{gap:8px;margin-top:12px;}
+  .lawcard{padding:9px 13px;} .lawcard .n{font-size:clamp(20px,4vw,28px);} .lawcard p{font-size:clamp(14px,2.4vw,18px);}
+  .spine{gap:5px;margin-top:12px;} .spine .node{font-size:clamp(11px,2vw,15px);padding:.35em .6em;}
+  /* landscape phone: ADVOKATE collapses to one short row of letters */
+  .advokate{grid-template-columns:repeat(8,1fr); gap:4px; margin-top:8px;}
+  .advokate .c{padding:6px 3px; text-align:center;}
+  .advokate .c .l{font-size:clamp(13px,2.4vw,18px);} .advokate .c .w{display:none;}
+  /* compact touch controls on short landscape phones */
+  .touchnav button{min-height:38px; min-width:44px; padding:3px 7px;}
+  .touchnav button .g{font-size:16px;} .touchnav button .l{font-size:8px;}
+  .drillpill{bottom:calc(58px + env(safe-area-inset-bottom));}
+}
+@media (max-width:520px){
+  .advokate{grid-template-columns:repeat(2,1fr);}
+  .btmbar .keys{display:none;}           /* keep bottom clean on small phones */
+  .ghost{font-size:42vw;}
+}
+</style>
+</head>
+<body>
+
+<!-- TOP RAIL: the spine 0→7 so you always know where you are -->
+<div class="rail">
+  <div class="wordmark">SCENE<span>·</span>ATTENDANCE</div>
+  <div class="railsteps" id="railsteps">
+    <div class="s" data-r="0">0</div><div class="s" data-r="1">1</div>
+    <div class="s" data-r="2">2</div><div class="s" data-r="3">3</div>
+    <div class="s" data-r="4">4</div><div class="s" data-r="5">5</div>
+    <div class="s" data-r="6">6</div><div class="s" data-r="7">7</div>
+  </div>
+</div>
+
+<main class="deck" id="deck">
+
+  <!-- 0 · COVER / BREATHE -->
+  <section class="slide active" data-step="ready">
+    <div class="inner" style="text-align:center;display:flex;flex-direction:column;align-items:center;">
+      <div class="kicker reveal" style="justify-content:center;"><span class="dot"></span> i4 Detective · WA Police</div>
+      <h1 class="title reveal">Scene&nbsp;Attendance</h1>
+      <p class="lead reveal" style="max-width:30ch;text-align:center;">The run sheet — one move at a time. Drill it cold so tomorrow you don't rush forward. You just work the job.</p>
+      <div class="coverpacer reveal" aria-hidden="true"></div>
+      <p class="anchor reveal" style="margin-top:18px;">Breathe in… and out. The instructors aren't here.</p>
+      <p class="lead reveal" style="max-width:34ch;text-align:center;margin-top:8px;font-size:clamp(13px,1.8vw,17px);">It's a normal job. One step at a time. Don't miss anything.</p>
+    </div>
+  </section>
+
+  <!-- THE SPINE -->
+  <section class="slide" data-step="ready">
+    <div class="inner">
+      <div class="kicker reveal"><span class="dot"></span> The mental model</div>
+      <h2 class="step-title reveal">The Spine</h2>
+      <p class="lead reveal">If you remember one shape under pressure, remember this. Everything below hangs off it.</p>
+      <div class="spine reveal">
+        <span class="node hot">Breathe</span><span class="arr">·</span>
+        <span class="node">BWC on</span><span class="arr">→</span>
+        <span class="node">Talk &amp; understand</span><span class="arr">→</span>
+        <span class="node">Form suspicion</span><span class="arr">→</span>
+        <span class="node">Prioritise</span><span class="arr">→</span>
+        <span class="node">Define · Contain · Control</span><span class="arr">→</span>
+        <span class="node">Work the 5KIS · name the power</span><span class="arr">→</span>
+        <span class="node">Record</span><span class="arr">→</span>
+        <span class="node">Re-check &amp; hand over</span>
+      </div>
+      <p class="anchor reveal" style="margin-top:24px;">Suspicion → Coroners or CIA. Prioritise → Life · PFA · BOLO · Forensics.</p>
+    </div>
+  </section>
+
+  <!-- THE TWO LAWS -->
+  <section class="slide" data-step="ready">
+    <div class="inner">
+      <div class="kicker reveal" style="color:var(--red);"><span class="dot" style="background:var(--red);box-shadow:0 0 14px var(--red);"></span> Two laws that never change</div>
+      <h2 class="step-title reveal">Everything bends.<br><span class="sub">These two don't.</span></h2>
+      <div class="laws">
+        <div class="lawcard reveal"><div class="n">01</div><p>Preservation of <b>life</b> always overrides preservation of <b>evidence</b>.</p></div>
+        <div class="lawcard reveal"><div class="n">02</div><p>A <b>PFA preserves</b> a scene — it does <b>NOT</b> authorise a <b>search</b>.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 0 · EN ROUTE -->
+  <section class="slide" data-step="0">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">0</div>
+      <div class="kicker reveal"><span class="dot"></span> Step 0 · In the car</div>
+      <h2 class="step-title reveal">En route</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Plan with your partner.</b> Who does what when you arrive.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Get the en-route picture.</b> <small>Nature of offence · exact location · when committed · suspects / vehicles (full description) · direction of travel · time reported · reporter's name, address, phone.</small></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Think resources early.</b> What will you need, who do you call — DOS / SOC · more units · FFO.</span></li>
+      </ul>
+      <p class="anchor reveal">Arrive with a plan, not adrenaline.</p>
+    </div>
+  </section>
+
+  <!-- STEP 1a · ARRIVE — SECURE -->
+  <section class="slide" data-step="1">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">1</div>
+      <div class="kicker reveal"><span class="dot"></span> Step 1 · First 30 seconds — secure</div>
+      <h2 class="step-title reveal">Arrive</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Body-worn camera ON.</b> Say it out loud: "my BWC is recording."</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Preserve life first.</b> Render aid / let the professionals work. <span class="chip law">Life over evidence</span></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>What's my power to be here?</b> <small>Dead / seriously injured <span class="chip">s 36</span> · prevent violence <span class="chip">s 35</span> · investigate a serious event <span class="chip">s 37</span> · occupier's consent <span class="chip">s 30</span> · or the <span class="chip">Coroners Act</span> if it's a death.</small></span></li>
+      </ul>
+      <p class="anchor reveal">Breathe. Camera. Life. Then look.</p>
+    </div>
+  </section>
+
+  <!-- STEP 1b · ARRIVE — READ THE ROOM -->
+  <section class="slide" data-step="1">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">1</div>
+      <div class="kicker reveal"><span class="dot"></span> Step 1 · First 30 seconds — read the room</div>
+      <h2 class="step-title reveal">Talk &amp; understand</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Identify yourself</b>, the victim, and everyone present — and tell them the camera's on.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Get the quick account</b> — "what's happened?" Then <b>listen.</b></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Fix each person's status.</b> Witness? · possible suspect? · suspect?</span></li>
+      </ul>
+      <p class="anchor reveal">Understand before you act.</p>
+    </div>
+  </section>
+
+  <!-- STEP 2 · DECIDE -->
+  <section class="slide" data-step="2">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">2</div>
+      <div class="kicker reveal"><span class="dot"></span> Step 2 · What have you actually got?</div>
+      <h2 class="step-title reveal">Decide</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Form your reasonable suspicion</b> <span class="chip">s 4</span> — can you name a serious offence?</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Coroners or CIA?</b> Death, no offence → <span class="chip">Coroners Act</span> (restrict access <span class="chip">Coroners s 32</span>). Suspect an offence → CIA. <small>Note the time you switch — don't mix powers.</small></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Record it now</b> — date, time, the facts — before you act.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Prioritise:</b> Life → PFA / lock down (needs an offence — enter to establish <span class="chip">s 40</span>) → BOLO → Forensics.</span></li>
+      </ul>
+      <p class="anchor reveal">Name the offence, name the power, write the time.</p>
+    </div>
+  </section>
+
+  <!-- STEP 3 · DEFINE -->
+  <section class="slide" data-step="3">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">3</div>
+      <div class="kicker reveal"><span class="dot"></span> Step 3 · Define the scene</div>
+      <h2 class="step-title reveal">Define</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Name the primary scene</b> — where it actually happened.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Name the secondary scenes.</b> <small>Escape route · the offender · their clothing · on the victim · dropped items · vehicles · the hospital. <b>The offender is a scene.</b></small></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Size it</b> — routes in / out, terrain, weather. Big first, then bring it in. Set the PFA boundary <span class="chip">s 46</span>. <small>You can shrink a scene — you can't grow back lost evidence.</small></span></li>
+      </ul>
+      <p class="anchor reveal">Big first. The offender is a scene.</p>
+    </div>
+  </section>
+
+  <!-- STEP 4 · CONTAIN -->
+  <section class="slide" data-step="4">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">4</div>
+      <div class="kicker reveal"><span class="dot"></span> Step 4 · Contain</div>
+      <h2 class="step-title reveal">Contain</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Verbal instructions — everyone out.</b> Police, animals, bystanders. <small>Exclude / remove <span class="chip">s 47(2)</span> · disobeying a lawful order is an offence <span class="chip">s 153</span> · reasonable force if needed <span class="chip">s 16</span>.</small></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Tape + physical barriers, and post guards.</b> Tape's useless without one — think more than one.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Protect evidence from the weather</b> — photograph first, then cover.</span></li>
+      </ul>
+      <p class="anchor reveal">Tape needs a guard. Photo before you cover.</p>
+    </div>
+  </section>
+
+  <!-- STEP 5a · CONTROL — THE CORDON -->
+  <section class="slide" data-step="5">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">5</div>
+      <div class="kicker reveal"><span class="dot"></span> Step 5 · Control — the cordon</div>
+      <h2 class="step-title reveal">Control</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>One way in, one way out</b> — authorised people only (authorised = by the OIC of the investigation <span class="chip">s 47(1)</span>).</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Start the running sheet now</b> — keep it from lock-down. <small>Log in / out: police = name, rank, regimental number · non-police = name, occupation, organisation.</small></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Command point outside the cordon.</b> You are the <b>Scene Controller</b> until relieved by someone more senior — the responsibility is non-negotiable.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Own the scene</b> — task your people and hold them. Command, not arrogant.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- STEP 5b · CONTROL — CAN I SEARCH? -->
+  <section class="slide" data-step="5">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">5</div>
+      <div class="kicker reveal" style="color:var(--red);"><span class="dot" style="background:var(--red);box-shadow:0 0 14px var(--red);"></span> Step 5 · Control — where can I search?</div>
+      <h2 class="step-title reveal">A PFA does <span class="sub">not</span> search</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk" style="background:var(--red);box-shadow:0 0 0 4px var(--red-soft);"></span><span class="mtext">The PFA <b>preserves</b>. To <b>search</b>, you need a route.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Three routes:</b> consent <span class="chip">s 30</span> · search warrant · senior-officer approval <span class="chip">s 47(3)</span>.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Watch the 6-hour rule</b> <span class="chip">s 48</span>.</span></li>
+      </ul>
+      <p class="anchor reveal" style="color:#ffd2c9;">Preserve ≠ search. Pick your route, name it.</p>
+    </div>
+  </section>
+
+  <!-- STEP 6 · WORK IT — OVERVIEW -->
+  <section class="slide" data-step="6">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">6</div>
+      <div class="kicker reveal"><span class="dot"></span> Step 6 · Work it — the 5 KIS</div>
+      <h2 class="step-title reveal">Work the five</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk" style="background:var(--red);box-shadow:0 0 0 4px var(--red-soft);"></span><span class="mtext"><b>The gate — photograph everything in situ, before anything moves.</b> <small>Never move → replace → photograph. It can be excluded.</small></span></li>
+      </ul>
+      <div class="spine reveal" style="margin-top:18px;">
+        <span class="node">1 · Witnesses</span><span class="arr">·</span>
+        <span class="node">2 · Suspects</span><span class="arr">·</span>
+        <span class="node">3 · Physical material</span><span class="arr">·</span>
+        <span class="node">4 · Intelligence</span><span class="arr">·</span>
+        <span class="node">5 · Public awareness</span>
+      </div>
+      <p class="anchor reveal" style="margin-top:22px;">Photos first. Then the five. Name the power on every decision.</p>
+    </div>
+  </section>
+
+  <!-- 6 · KI1 WITNESSES -->
+  <section class="slide" data-step="6">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">6</div>
+      <div class="kicker reveal"><span class="dot"></span> 5KIS · 1 of 5 — Witnesses</div>
+      <h2 class="step-title reveal">Witnesses</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Separate</b> · contact details · brief account · welfare · record them.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Status can shift.</b> Any suspicion → caution <span class="chip">s 28</span> + <span class="chip">s 138</span>, on video. Reasonable suspicion → arrest <span class="chip">s 128</span>.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Run ADVOKATE</b> on every significant person / vehicle:</span></li>
+      </ul>
+      <div class="advokate reveal">
+        <div class="c"><div class="l">A</div><div class="w">Amount of time observed</div></div>
+        <div class="c"><div class="l">D</div><div class="w">Distance</div></div>
+        <div class="c"><div class="l">V</div><div class="w">Visibility</div></div>
+        <div class="c"><div class="l">O</div><div class="w">Obstructions</div></div>
+        <div class="c"><div class="l">K</div><div class="w">Known before</div></div>
+        <div class="c"><div class="l">A</div><div class="w">Any reason to remember</div></div>
+        <div class="c"><div class="l">T</div><div class="w">Time elapsed</div></div>
+        <div class="c"><div class="l">E</div><div class="w">Errors / discrepancies</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6 · KI2 SUSPECTS -->
+  <section class="slide" data-step="6">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">6</div>
+      <div class="kicker reveal"><span class="dot"></span> 5KIS · 2 of 5 — Suspects</div>
+      <h2 class="step-title reveal">Suspects <span class="sub">— the offender is a scene</span></h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Preserve the body now</b> — paper bags on hands, <b>no latex gloves.</b></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Plan bloods ASAP after arrest</b> — a custody step that removes the intoxication / insanity defence.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Arrest</b> <span class="chip">s 128</span> + rights <span class="chip">s 138</span>.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Search their place / vehicle</b> <span class="chip">s 133</span> (senior-officer order <span class="chip">s 133(4)</span>) · vehicle search <span class="chip">s 39</span>.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 6 · KI3 PHYSICAL MATERIAL -->
+  <section class="slide" data-step="6">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">6</div>
+      <div class="kicker reveal"><span class="dot"></span> 5KIS · 3 of 5 — Physical material</div>
+      <h2 class="step-title reveal">Physical material</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Photos first</b> → seize on grounds <span class="chip">s 146</span> → can't move it <span class="chip">s 147</span> → list on request <span class="chip">s 150</span>.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Vehicle</b> <span class="chip">s 39</span>.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Brief the FFO</b> and state your scene authority.</span></li>
+      </ul>
+      <p class="anchor reveal">Photograph → seize → don't move → list.</p>
+    </div>
+  </section>
+
+  <!-- 6 · KI4 INTELLIGENCE -->
+  <section class="slide" data-step="6">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">6</div>
+      <div class="kicker reveal"><span class="dot"></span> 5KIS · 4 of 5 — Intelligence</div>
+      <h2 class="step-title reveal">Intelligence</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>IMS / records</b> · prior history.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Telco · CCTV · ANPR · LBS.</b></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Business records</b> by Order to Produce <span class="chip">s 52</span>–<span class="chip">s 55</span>.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- 6 · KI5 PUBLIC AWARENESS -->
+  <section class="slide" data-step="6">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">6</div>
+      <div class="kicker reveal"><span class="dot"></span> 5KIS · 5 of 5 — Public awareness</div>
+      <h2 class="step-title reveal">Public awareness</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>CCTV canvass</b> — with exact time checks.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Media / BOLO.</b></span></li>
+      </ul>
+      <p class="anchor reveal">Exact times turn footage into evidence.</p>
+    </div>
+  </section>
+
+  <!-- 6 · LIAISE + NAME THE POWER -->
+  <section class="slide" data-step="6">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">6</div>
+      <div class="kicker reveal"><span class="dot"></span> Step 6 · Liaise &amp; name the power</div>
+      <h2 class="step-title reveal">Liaise — then <span class="sub">name the power</span></h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Liaise with the units</b> — FFO / forensics · SOC · intel · canine · PolAir · hospital · on-call squad.</span></li>
+        <li class="move"><span class="mk" style="background:var(--red);box-shadow:0 0 0 4px var(--red-soft);"></span><span class="mtext"><b>Record every decision and NAME THE POWER</b> — informed consent <span class="chip">s 30</span>, or the CIA power you're using.</span></li>
+      </ul>
+      <p class="anchor reveal">No silent decisions. Every action has a power and a time.</p>
+    </div>
+  </section>
+
+  <!-- STEP 7a · SUBSEQUENT OBJECTIVES -->
+  <section class="slide" data-step="7">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">7</div>
+      <div class="kicker reveal"><span class="dot"></span> Step 7 · Subsequent objectives</div>
+      <h2 class="step-title reveal">Now examine</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Once contamination risk is down</b>, examine to answer:</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext">Was an <b>offence</b> committed? · Who's the <b>offender / witnesses</b>? · <b>Collect the evidence.</b></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Major scene</b> → hold for SOCO via the POC. Don't enter unnecessarily; don't seize unless urgent.</span></li>
+      </ul>
+      <p class="anchor reveal">Major scene: hands off, hold for SOCO.</p>
+    </div>
+  </section>
+
+  <!-- STEP 7b · RECORD IT ALL -->
+  <section class="slide" data-step="7">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">7</div>
+      <div class="kicker reveal"><span class="dot"></span> Step 7 · Record it all</div>
+      <h2 class="step-title reveal">Record</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Photograph in situ + scene sketch</b> with a datum point.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Witness particulars + initial account</b> captured.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Full IR</b> — time · location · victim · property + value · suspect description.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Running sheet has the detail</b> — time/date · officer · action · who entered · calls · requests · items seized.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Critical decisions recorded</b> — the why and the time.</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- STEP 7c · THE FIVE TIMES -->
+  <section class="slide" data-step="7">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">7</div>
+      <div class="kicker reveal"><span class="dot"></span> Step 7 · Corroborate the five times (2nd person)</div>
+      <h2 class="step-title reveal">The five times</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext">PFA <b>established</b></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext">Consent <b>withdrawn</b></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext">Search warrant <b>applied</b></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext">Search warrant <b>granted / refused</b></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext">PFA <b>disestablished</b></span></li>
+      </ul>
+      <p class="anchor reveal">Five times — note them, and corroborate each with a second person.</p>
+    </div>
+  </section>
+
+  <!-- STEP 7d · RE-CHECK & HAND OVER -->
+  <section class="slide" data-step="7">
+    <div class="inner">
+      <div class="ghost" aria-hidden="true">7</div>
+      <div class="kicker reveal"><span class="dot"></span> Step 7 · Re-check &amp; hand over</div>
+      <h2 class="step-title reveal">Re-check, then hand over</h2>
+      <ul class="moves">
+        <li class="move"><span class="mk"></span><span class="mtext"><b>"Has anything changed? Any status change?"</b></span></li>
+        <li class="move"><span class="mk"></span><span class="mtext"><b>Re-articulate</b> if so — out loud, on the record.</span></li>
+        <li class="move"><span class="mk"></span><span class="mtext">Then <b>back yourself</b> and hand over cleanly.</span></li>
+      </ul>
+      <p class="anchor reveal">You did it in order. You named the power. Hand it over.</p>
+    </div>
+  </section>
+
+  <!-- CLOSE -->
+  <section class="slide" data-step="done">
+    <div class="inner" style="text-align:center;display:flex;flex-direction:column;align-items:center;">
+      <div class="kicker reveal" style="justify-content:center;"><span class="dot"></span> The two most-dropped</div>
+      <h2 class="step-title reveal">Back yourself.</h2>
+      <div class="laws" style="max-width:680px;width:100%;">
+        <div class="lawcard reveal" style="border-color:var(--amber-line);background:linear-gradient(180deg,var(--amber-soft),transparent);"><div class="n" style="color:var(--amber);">✓</div><p>Say it every time — <b>photographs in situ.</b></p></div>
+        <div class="lawcard reveal" style="border-color:var(--amber-line);background:linear-gradient(180deg,var(--amber-soft),transparent);"><div class="n" style="color:var(--amber);">✓</div><p>Say it every time — the <b>running sheet.</b></p></div>
+      </div>
+      <p class="anchor reveal" style="margin-top:20px;">One step at a time. The instructors aren't there. You've got this.</p>
+      <p class="lead reveal" style="text-align:center;max-width:34ch;font-size:clamp(12px,1.6vw,15px);">Press <b style="color:var(--amber-ink);">Home</b> to run it again · <b style="color:var(--amber-ink);">H</b> to self-test · <b style="color:var(--amber-ink);">B</b> to breathe.</p>
+    </div>
+  </section>
+
+</main>
+
+<!-- BOTTOM BAR -->
+<div class="btmbar">
+  <div class="keys">
+    <b><kbd>→</kbd> next</b>
+    <b><kbd>←</kbd> back</b>
+    <b><kbd>H</kbd> self-test</b>
+    <b><kbd>B</kbd> breathe</b>
+    <b><kbd>0–7</kbd> jump</b>
+  </div>
+  <div class="touchnav">
+    <button id="bPrev" aria-label="Back"><span class="g">‹</span><span class="l">Back</span></button>
+    <button id="bDrill" aria-label="Self-test (hide and recall)"><span class="g">◍</span><span class="l">Recall</span></button>
+    <button id="bBreathe" aria-label="Breathe"><span class="g">◎</span><span class="l">Breathe</span></button>
+    <button id="bNext" class="primary" aria-label="Next move"><span class="g">›</span><span class="l">Next</span></button>
+  </div>
+  <div class="counter"><b id="cnow">1</b> / <span id="ctot">25</span></div>
+</div>
+<div class="progress" id="progress"></div>
+<div class="drillpill">Self-test on — recall the moves, then <kbd style="all:unset;color:var(--amber);font-weight:600;">click / press R</kbd> to reveal</div>
+
+<!-- BREATHE OVERLAY (panic button) -->
+<div class="breathe" id="breathe" role="dialog" aria-label="Breathing reset">
+  <div class="breath-ring"><div class="breath-cue" id="breathcue">Breathe in…</div></div>
+  <p class="breath-sub">The instructors aren't here. It's a normal job. You go one step at a time.</p>
+  <p class="breath-hint">Press <kbd style="all:unset;color:var(--amber);">B</kbd> or <kbd style="all:unset;color:var(--amber);">Esc</kbd> to close</p>
+</div>
+
+<script>
+/* ============================================================
+   CONTROLLER — keyboard, wheel, touch, drill mode, breathe.
+   ============================================================ */
+(function(){
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  const rail   = Array.from(document.querySelectorAll('.railsteps .s'));
+  const cnow   = document.getElementById('cnow');
+  const ctot   = document.getElementById('ctot');
+  const prog   = document.getElementById('progress');
+  const order  = ['0','1','2','3','4','5','6','7']; // rail order
+  let i = 0, locked = false;
+
+  ctot.textContent = slides.length;
+
+  function railFor(step){
+    rail.forEach(r=>{r.classList.remove('cur','done');});
+    if(step==='ready') return;            // pre-run: rail neutral
+    if(step==='done'){ rail.forEach(r=>r.classList.add('done')); return; }
+    const idx = order.indexOf(step);
+    rail.forEach((r,k)=>{ if(k<idx) r.classList.add('done'); if(k===idx) r.classList.add('cur'); });
+  }
+
+  function show(n){
+    n = Math.max(0, Math.min(slides.length-1, n));
+    slides[i].classList.remove('active','revealed');
+    i = n;
+    slides[i].classList.add('active');
+    cnow.textContent = i+1;
+    prog.style.width = ((i)/(slides.length-1))*100 + '%';
+    railFor(slides[i].dataset.step);
+  }
+  function next(){ if(i<slides.length-1) show(i+1); }
+  function prev(){ if(i>0) show(i-1); }
+
+  /* jump to first slide of a given step number */
+  function jumpStep(step){
+    const idx = slides.findIndex(s=>s.dataset.step===step);
+    if(idx>=0) show(idx);
+  }
+
+  /* ---- drill (hide & recall) ---- */
+  function toggleDrill(){
+    document.body.classList.toggle('drill');
+    slides[i].classList.remove('revealed');
+    const b=document.getElementById('bDrill');
+    if(b) b.classList.toggle('on', document.body.classList.contains('drill'));
+  }
+  function revealCurrent(){
+    if(document.body.classList.contains('drill')) slides[i].classList.add('revealed');
+  }
+
+  /* ---- breathe overlay ---- */
+  const breathe = document.getElementById('breathe');
+  const cue = document.getElementById('breathcue');
+  const cues = ['Breathe in…','Hold…','Breathe out…','Hold…'];
+  let cueTimer=null, ci=0;
+  function openBreathe(){
+    breathe.classList.add('open'); ci=0; cue.textContent=cues[0];
+    if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+      cueTimer = setInterval(()=>{ ci=(ci+1)%cues.length; cue.textContent=cues[ci]; }, 2750);
+    } else { cue.textContent='Breathe slowly.'; }
+  }
+  function closeBreathe(){ breathe.classList.remove('open'); if(cueTimer){clearInterval(cueTimer); cueTimer=null;} }
+  function toggleBreathe(){ breathe.classList.contains('open') ? closeBreathe() : openBreathe(); }
+
+  /* ---- keyboard ---- */
+  document.addEventListener('keydown', e=>{
+    const k = e.key;
+    if(k==='Escape'){ if(breathe.classList.contains('open')){closeBreathe(); e.preventDefault();} return; }
+    if(breathe.classList.contains('open') && k.toLowerCase()!=='b'){ return; }
+    if(['ArrowRight',' ','PageDown','ArrowDown'].includes(k)){ e.preventDefault(); next(); }
+    else if(['ArrowLeft','PageUp','ArrowUp'].includes(k)){ e.preventDefault(); prev(); }
+    else if(k==='Home'){ e.preventDefault(); show(0); }
+    else if(k==='End'){ e.preventDefault(); show(slides.length-1); }
+    else if(k.toLowerCase()==='h'){ e.preventDefault(); toggleDrill(); }
+    else if(k.toLowerCase()==='b'){ e.preventDefault(); toggleBreathe(); }
+    else if(k.toLowerCase()==='r'){ e.preventDefault(); revealCurrent(); }
+    else if(/^[0-7]$/.test(k)){ e.preventDefault(); jumpStep(k); }
+  });
+
+  /* ---- click: reveal in drill mode ---- */
+  document.getElementById('deck').addEventListener('click', ()=>{ revealCurrent(); });
+
+  /* ---- wheel ---- */
+  let wlock=false;
+  window.addEventListener('wheel', e=>{
+    if(breathe.classList.contains('open')) return;
+    if(wlock) return;
+    if(Math.abs(e.deltaY)<24) return;
+    wlock=true; e.deltaY>0 ? next() : prev();
+    setTimeout(()=>wlock=false, 620);
+  }, {passive:true});
+
+  /* ---- touch ---- */
+  let tx=0, ty=0;
+  window.addEventListener('touchstart', e=>{ tx=e.changedTouches[0].clientX; ty=e.changedTouches[0].clientY; }, {passive:true});
+  window.addEventListener('touchend', e=>{
+    if(breathe.classList.contains('open')) return;
+    const dx=e.changedTouches[0].clientX-tx, dy=e.changedTouches[0].clientY-ty;
+    if(Math.abs(dx)>Math.abs(dy) && Math.abs(dx)>45){ dx<0 ? next() : prev(); }
+    else if(Math.abs(dy)>55){ dy<0 ? next() : prev(); }
+  }, {passive:true});
+
+  /* ---- on-screen touch buttons (iPhone / iPad — no keyboard needed) ---- */
+  const byId = id => document.getElementById(id);
+  byId('bPrev').addEventListener('click',   e=>{e.stopPropagation(); prev();});
+  byId('bNext').addEventListener('click',   e=>{e.stopPropagation(); next();});
+  byId('bBreathe').addEventListener('click',e=>{e.stopPropagation(); toggleBreathe();});
+  byId('bDrill').addEventListener('click',  e=>{e.stopPropagation(); toggleDrill();});
+  // close the breathe overlay by tapping it
+  breathe.addEventListener('click', ()=>closeBreathe());
+
+  show(0);
+})();
+
+/* ---- Service worker: cache the app shell for full offline use ---- */
+if('serviceWorker' in navigator){
+  window.addEventListener('load', ()=>{ navigator.serviceWorker.register('sw.js').catch(()=>{}); });
+}
+</script>
+</body>
+</html>
